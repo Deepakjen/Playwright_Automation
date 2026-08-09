@@ -1,151 +1,138 @@
 import { test, expect } from '@playwright/test';
-import { parse } from 'node:path';
 
-test('Full E2E of Booking app', async({ page }) => {
+const BASE_URL      = 'https://eventhub.rahulshettyacademy.com'
+// ── Credentials ────────────────────────────────────────────────────────────────
+const USER_EMAIL    = 'deepak.jena.sdet@gmail.com';// update email and password with your account
+const USER_PASSWORD = 'Deepak@007'; 
 
-    //Step 1 — Login
-    //Navigate to /login
-    await page.goto("https://eventhub.rahulshettyacademy.com");
+// ── Helpers ────────────────────────────────────────────────────────────────────
+async function login(page) {
+  await page.goto(`${BASE_URL}/login`);
 
-    //Fill email field (locate by placeholder you@email.com)
-    await page.getByPlaceholder("you@email.com").fill("deepak.jena.sdet@gmail.com");
+  // Located by placeholder
+  await page.getByPlaceholder('you@email.com').fill(USER_EMAIL);
 
-    //Fill password field (locate by label Password)
-    await page.getByLabel("password").fill("Deepak@007");
+  // Located by label
+  await page.getByLabel('Password').fill(USER_PASSWORD);
 
-    //Click the login button (locate by id #login-btn)
-    await page.locator("#login-btn").click();
+  // Located by id
+  await page.locator('#login-btn').click();
 
-    //Assert: link with text Browse Events → is visible (confirms login success)
-    await expect(page.getByText("Browse Events →")).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Browse Events →' })).toBeVisible();
+}
 
-    // //Step 2 — Create a new event
-    // //Navigate to /admin/events
-    // await page.getByRole('button', { name: 'Admin'}).click();
-    // await page.getByRole('link').filter({ hasText: 'Manage Events'}).first().click();
 
-    // //Fill Title field (locate by id #event-title-input)
-    // await page.getByRole('textbox', { name: 'Title'}).fill("AI Testing");
+// ── Test ───────────────────────────────────────────────────────────────────────
+test('create event via UI, book it, and verify seat reduction', async ({ page }) => {
 
-    // //Fill Description textarea (locate using #admin-event-form textarea)
-    // await page.getByPlaceholder('Describe the event…').fill("An interactive workshop covering Playwright automation, API testing, CI/CD integration, and best practices for building scalable test automation frameworks.");
+  // ── Step 1: Log in ───────────────────────────────────────────────────────
+  await login(page);
 
-    // //Fill Category field
-    // await page.getByLabel('Category*').selectOption('Workshop');
+  // ── Step 2: Create a new event via the admin form ────────────────────────
+  await page.goto(`${BASE_URL}/admin/events`);
 
-    // //Fill City field (locate by label City)
-    // await page.getByPlaceholder('e.g. Bangalore').fill("Hyderabad");
+  // Unique title so we can find this exact card later
+  const eventTitle = `Test Event ${Date.now()}`;
 
-    // //Fill Venue field (locate by label Venue)
-    // await page.getByPlaceholder('Venue name & address').fill("Gate no 4, JP MORGAN TOWERS, SALARPURIA SATTVA KNOWLEDGE CITY, Silpa Gram Craft Village, HITEC City, Craft, Hyderabad, Telangana 500032");
+  // Located by id (explicit on the component)
+  await page.locator('#event-title-input').fill(eventTitle);
 
-    // //Fill Event Date & Time field (locate by label Event Date & Time) — use your futureDateValue() helper
-    // await page.getByRole('textbox', { name: 'Event Date & Time*' }).fill('2026-08-15T10:00');
+  // Description — only textarea in the form
+  await page.locator('#admin-event-form textarea').fill('Playwright test event');
 
-    // //Fill Price ($) field (locate by label Price ($)) — use any number e.g. 100
-    // await page.getByPlaceholder('0.00').fill("30");
+  // Located by label (Select auto-generates id from label text)
+  await page.getByLabel('City').fill('Test City');
+  await page.getByLabel('Venue').fill('Test Venue');
 
-    // //Fill Total Seats field (locate by label Total Seats) — use 50
-    // await page.getByPlaceholder('e.g. 500').fill("1000");
+  // datetime-local input — located by label
+  await page.getByLabel('Event Date & Time').fill('2027-12-31T10:00');
 
-    // //Click the submit button (locate by id #add-event-btn)
-    // await page.getByRole('button',{ name: '+ Add Event'}).click();
+  await page.getByLabel('Price ($)').fill('100');
+  await page.getByLabel('Total Seats').fill('50');
 
-    // //Assert: toast message Event created! is visible
-    // await expect(page.getByText("Event Created")).toBeVisible();
+  // Located by id
+  await page.locator('#add-event-btn').click();
 
-    
-    //Step 3 — Find the event card and capture seats
+  // Wait for success toast
+  await expect(page.getByText('Event created!')).toBeVisible();
 
-    //Navigate to /events
-    await page.getByRole('button', { name: 'Events'}).click();
+  console.log(`Created event: "${eventTitle}"`);
 
-    //Get all event cards (locate by data-testid="event-card")
-    await  page.locator("//article[@id='event-card']");
+  // ── Step 3: Go to Events page and find the newly created card ─────────────
+  await page.goto(`${BASE_URL}/events`);
 
-    //Assert the first card is visible (confirms page loaded)
-    await expect(page.getByText("Dilli Diwali Mela")).toBeVisible();
+  // Located by data-testid
+  const eventCards = page.getByTestId('event-card');
+  await expect(eventCards.first()).toBeVisible();
 
-    //From all cards, filter for the one that contains your event title text
-    await page.locator("//article[@data-testid='event-card']").filter({ hasText: 'AI Testing'});
+  // Scan all visible event cards for the one matching our created title
+  const targetCard = eventCards.filter({ hasText: eventTitle }).first();
+  await expect(targetCard).toBeVisible({ timeout: 5000 });
 
-    //Assert the matched card is visible (timeout 5 seconds)
-    await expect(page.getByText("AI Testing")).toBeVisible();
+  // Capture seat count before booking
+  const seatsBeforeBooking = parseInt(await targetCard.getByText('seat').first().innerText());
+  console.log(`Seats before booking: ${seatsBeforeBooking}`);
 
-    //Read the seat count text from that card (locate element containing text seat, parse integer from its inner text) — store this as seatsBeforeBooking
-    const seatText = await page.locator("//span[@class='text-xs font-semibold text-emerald-600']").textContent();
-    const seatsBeforeBooking = parseInt(seatText);    
+  // Located by data-testid inside the matched card
+  await targetCard.getByTestId('book-now-btn').click();
 
-    //Step 4 — Start booking
-    //On the matched event card, click the Book Now button (locate by data-testid="book-now-btn" inside the card)
-    await page.locator("//a[@data-testid='book-now-btn']").last().click();
+  // ── Step 4: Fill the booking form ────────────────────────────────────────
 
-    //Step 5 — Fill booking form
-    //Assert: element with id #ticket-count has text 1 (default quantity)
-    await expect(page.getByText('1', { exact: true })).toBeVisible();
+  // Quantity defaults to 1 — verify via id
+  const ticketCount = page.locator('#ticket-count');
+  await expect(ticketCount).toHaveText('1');
 
-    //Fill Full Name (locate by label Full Name)
-    await page.getByPlaceholder('Your full name').fill("Deepak Jena");
+  // Located by label
+  await page.getByLabel('Full Name').fill('Test Student');
 
-    //Fill Email (locate by id #customer-email)
-    await page.getByPlaceholder('you@email.com').fill("deepak.jena.sdet@gmail.com");
+  // Located by id
+  await page.locator('#customer-email').fill('test.student@example.com');
 
-    //Fill Phone (locate by placeholder +91 98765 43210)
-    await page.getByPlaceholder('+91 98765 43210').fill("+91 7077396752");
+  // Located by placeholder
+  await page.getByPlaceholder('+91 98765 43210').fill('9876543210');
 
-    //Click the confirm button (locate by CSS class .confirm-booking-btn)
-    await page.getByRole('button', {name: 'Confirm Booking'}).click();
+  // Located by CSS class
+  await page.locator('.confirm-booking-btn').click();
 
-    //Step 6 — Verify booking confirmation
-    //Locate the booking reference element (locate by CSS class .booking-ref, take .first())
-    await page.locator('.booking-ref').first();
+  // ── Step 5: Verify booking confirmation ──────────────────────────────────
 
-    //Assert it is visible
-    await expect(page.locator('.booking-ref')).toBeVisible();
+  // Located by CSS class
+  const bookingRefEl = page.locator('.booking-ref').first();
+  await expect(bookingRefEl).toBeVisible();
 
-    //Read its inner text, trim it — store as bookingRef
-    const bookingRef = await page.locator('.booking-ref').innerText();
+  const bookingRef = (await bookingRefEl.innerText()).trim();
+  expect(bookingRef.charAt(0)).toBe(eventTitle.trim().charAt(0).toUpperCase());
 
-    //Step 7 — Verify in My Bookings
-    //Click the link View My Bookings
-    await page.getByRole('button', { name: 'View My Bookings'}).click();
+  console.log(`Booking confirmed. Ref: ${bookingRef}`);
 
-    //Assert: URL is BASE_URL/bookings
-    await expect(page).toHaveURL("https://eventhub.rahulshettyacademy.com/bookings");
+  // ── Step 6: Verify booking appears in My Bookings ────────────────────────
+  await page.getByRole('link', { name: 'View My Bookings' }).click();
+  await expect(page).toHaveURL(`${BASE_URL}/bookings`);
 
-    //Get all booking cards (locate by id #booking-card)
-    await  page.locator("//div[@data-testid='booking-card']");
+  // Located by id
+  const bookingCards = page.locator('#booking-card');
+  await expect(bookingCards.first()).toBeVisible();
 
-    //Assert the first booking card is visible
-    await expect(page.getByTestId('booking-id')).toBeVisible();
+  // Find the card that contains our booking ref (via CSS class inside the card)
+  const matchingCard = bookingCards.filter({ has: page.locator('.booking-ref', { hasText: bookingRef }) });
+  await expect(matchingCard).toBeVisible();
 
-    //Filter booking cards for the one that contains an element with class .booking-ref matching your bookingRef text
-    await page.locator('.booking-ref').filter({ hasText: bookingRef }).first();
+  // Verify event title also appears in the same card
+  await expect(matchingCard).toContainText(eventTitle);
 
-    //Assert that matched card is visible
-    await expect(page.locator('.booking-ref').filter({ hasText: bookingRef })).toBeVisible();
+  console.log(`Booking card found in My Bookings for ref: ${bookingRef}`);
 
-    //Assert that matched booking card contains your eventTitle text
-    await expect(page.locator('div[data-testid="booking-card"]').filter({ hasText: bookingRef })).toContainText('AI Testing');
+  // ── Step 7: Verify seat count reduced on Events page ─────────────────────
+  await page.goto(`${BASE_URL}/events`);
+  await expect(eventCards.first()).toBeVisible();
 
-    //Step 8 — Verify seat reduction
-    //Navigate back to /events
-    await page.locator("//a[@data-testid='nav-events']").click();
+  // Find the same event by title
+  const updatedCard       = eventCards.filter({ hasText: eventTitle }).first();
+  await expect(updatedCard).toBeVisible();
 
-    //Assert the first event card is visible
-    await expect(page.getByText("Dilli Diwali Mela")).toBeVisible();
+  const seatsAfterBooking = parseInt(await updatedCard.getByText('seat').first().innerText());
+  console.log(`Seats after booking: ${seatsAfterBooking}`);
 
-    //Filter cards again using hasText: eventTitle
-    await page.locator('div[data-testid="booking-card"]').filter({ hasText: 'AI Testing'});
-
-    //Assert the card is visible
-    await expect(page.getByText('AI Testing')).toBeVisible();
-
-    //Read the seat count text again (same as Step 3) — store as seatsAfterBooking
-    const seatsMius = await page.locator("//span[@class='text-xs font-semibold text-emerald-600']").textContent();
-    const seatsAfterBooking = parseInt(seatsMius);
-
-    //Assert: seatsAfterBooking === seatsBeforeBooking - 1
-    await expect(seatsAfterBooking).toBe(seatsBeforeBooking - 1);
-
+  // Booked 1 ticket — count must drop by exactly 1
+  expect(seatsAfterBooking).toBe(seatsBeforeBooking - 1);
 });
